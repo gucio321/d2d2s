@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/bits"
 	"strings"
@@ -138,6 +139,50 @@ func (d2s *D2S) Load(data []byte) error {
 	}
 
 	return nil
+}
+
+// SummarySize is the number of bytes needed from the start of a save for [LoadSummary].
+const SummarySize = 56
+
+// CharacterSummary contains the character details used to list saved games.
+type CharacterSummary struct {
+	Version     d2senums.Version
+	Name        string
+	Status      d2sstatus.Status
+	Progression d2sprogression.Progression
+	Class       d2senums.CharacterClass
+	Level       byte
+	Time        time.Time
+}
+
+// LoadSummary reads the first [SummarySize] bytes of a save without checking
+// the declared size, checksum or remaining sections. Use [Load] for a full save.
+//
+// The error wraps [io.ErrUnexpectedEOF] for short input or
+// [common.ErrUnexpectedHeader] for an invalid signature.
+func LoadSummary(data []byte) (CharacterSummary, error) {
+	if len(data) < SummarySize {
+		return CharacterSummary{}, fmt.Errorf("loading character summary: %w", io.ErrUnexpectedEOF)
+	}
+
+	sr := datareader.NewReader(data[:SummarySize])
+	save := D2S{Status: d2sstatus.New(), Progression: d2sprogression.New()}
+
+	if err := save.loadHeader(sr); err != nil {
+		return CharacterSummary{}, fmt.Errorf("loading header: %w", err)
+	}
+
+	save.loadCharDetails(sr)
+
+	return CharacterSummary{
+		Version:     save.Version,
+		Name:        save.Name,
+		Status:      *save.Status,
+		Progression: *save.Progression,
+		Class:       save.Class,
+		Level:       save.Level,
+		Time:        save.Time,
+	}, nil
 }
 
 func (d2s *D2S) loadHeader(sr *datareader.Reader) error {

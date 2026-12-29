@@ -1,7 +1,10 @@
 package d2s
 
 import (
+	"errors"
+	"io"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -124,4 +127,140 @@ func BenchmarkCharacterSaveRoundTrip(b *testing.B) {
 	}
 
 	assert.Equal(b, input, output)
+}
+
+func summaryFixture(tb testing.TB) []byte {
+	tb.Helper()
+
+	data, err := testdata.Testdata.ReadFile("newGameChar.d2s")
+	if err != nil {
+		tb.Fatal(err)
+	}
+
+	return data
+}
+
+func summaryFromSave(save *D2S) CharacterSummary {
+	return CharacterSummary{
+		Version:     save.Version,
+		Name:        save.Name,
+		Status:      *save.Status,
+		Progression: *save.Progression,
+		Class:       save.Class,
+		Level:       save.Level,
+		Time:        save.Time,
+	}
+}
+
+func TestLoadSummary(t *testing.T) {
+	data := summaryFixture(t)
+
+	save, err := Load(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	check := func(input []byte) {
+		t.Helper()
+
+		got, err := LoadSummary(input)
+		assert.NoError(t, err)
+		assert.Equal(t, summaryFromSave(save), got, "summary from %d bytes", len(input))
+	}
+
+	check(data)
+	check(data[:SummarySize:SummarySize])
+
+	// Character listings do not require a valid file size or checksum.
+	clear(data[fileSizePosition : checksumPosition+int32Size])
+	check(data)
+
+	save.SetName("Aster").SetLevel(78).SetClass(save.Class + 1).SetIsHardcore(true)
+	save.Progression.Act = 3
+	save.Time = time.Unix(1_700_000_000, 0)
+
+	for difficulty := range *save.Difficulty {
+		save.Progression.DifficultyLevel = difficulty
+
+		edited, err := save.Encode()
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		check(edited)
+	}
+}
+
+func TestLoadSummaryInvalidHeader(t *testing.T) {
+	data := summaryFixture(t)
+
+	for n := range SummarySize {
+		if _, err := LoadSummary(data[:n]); !errors.Is(err, io.ErrUnexpectedEOF) {
+			t.Fatalf("%d bytes: got %v, want unexpected EOF", n, err)
+		}
+	}
+
+	data[0] ^= 1
+
+	// Both loaders should wrap the same signature error.
+	_, want := Load(data)
+	if want == nil {
+		t.Fatal("Load accepted a bad signature")
+	}
+
+	for errors.Unwrap(want) != nil {
+		want = errors.Unwrap(want)
+	}
+
+	if _, err := LoadSummary(data); !errors.Is(err, want) {
+		t.Fatalf("bad signature: got %v, want %v", err, want)
+	}
+}
+
+// Each iteration produces one character list entry from the same full save
+// in memory. File I/O and the final comparison are outside the timed loops.
+func BenchmarkCharacterList(b *testing.B) {
+	input := summaryFixture(b)
+
+	save, err := Load(input)
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	want := summaryFromSave(save)
+
+	loadFull := func(data []byte) (CharacterSummary, error) {
+		full, err := Load(data)
+		if err != nil {
+			return CharacterSummary{}, err
+		}
+
+		return summaryFromSave(full), nil
+	}
+
+	for _, tc := range []struct {
+		name string
+		load func([]byte) (CharacterSummary, error)
+	}{
+		{"Load", loadFull},
+		{"LoadSummary", LoadSummary},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			b.ReportAllocs()
+
+			var (
+				got CharacterSummary
+				err error
+			)
+
+			for b.Loop() {
+				got, err = tc.load(input)
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+
+			assert.Equal(b, want, got)
+		})
+	}
 }
