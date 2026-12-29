@@ -14,18 +14,24 @@ import (
 const corpseHeader = "JM\x01\x00" + "abcdefghijkl"
 
 func TestCorpseRoundTrip(t *testing.T) {
-	// A simple item with the four-byte type code "hp1 " packed at bit 76.
-	const potion = "JM\x00\x00\x20\x00\x00\x00\x00\x80\x06\x17\x03\x02"
+	// Simple items with "hp1 " and "mp1 " packed at bit 76.
+	const (
+		healthCode = "hp1"
+		manaCode   = "mp1"
+		health     = "JM\x00\x00\x20\x00\x00\x00\x00\x80\x06\x17\x03\x02"
+		mana       = "JM\x00\x00\x20\x00\x00\x00\x00\xd0\x06\x17\x03\x02"
+	)
 
 	for _, tc := range []struct {
-		name     string
-		data     string
-		dead     bool
-		itemCode string
+		name      string
+		data      string
+		dead      bool
+		itemCodes []string
 	}{
-		{"alive", "JM\x00\x00", false, ""},
-		{"empty corpse", corpseHeader + "JM\x00\x00", true, ""},
-		{"corpse with item", corpseHeader + "JM\x01\x00" + potion, true, "hp1"},
+		{"alive", "JM\x00\x00", false, nil},
+		{"empty corpse", corpseHeader + "JM\x00\x00", true, nil},
+		{"one item", corpseHeader + "JM\x01\x00" + health, true, []string{healthCode}},
+		{"two items", corpseHeader + "JM\x02\x00" + mana + health, true, []string{manaCode, healthCode}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := New()
@@ -35,11 +41,10 @@ func TestCorpseRoundTrip(t *testing.T) {
 
 			if tc.dead {
 				require.NotNil(t, c.Items)
-				if tc.itemCode != "" {
-					require.Len(t, c.Items.List, 1)
-					require.Equal(t, tc.itemCode, c.Items.List[0].TypeCode)
-				} else {
-					require.Empty(t, c.Items.List)
+				require.Len(t, c.Items.List, len(tc.itemCodes))
+
+				for i, code := range tc.itemCodes {
+					require.Equal(t, code, c.Items.List[i].TypeCode)
 				}
 			} else {
 				require.Nil(t, c.Items)
