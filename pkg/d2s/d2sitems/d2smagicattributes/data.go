@@ -1,5 +1,7 @@
 package d2smagicattributes
 
+import "slices"
+
 // MagicalProperty describes a string template, bias, and bit length for a
 // particular kind of magical property, such as bonuses to all resistances or
 // magic item finding.
@@ -9,11 +11,9 @@ type MagicalProperty struct {
 	Name string
 }
 
-// GetPropertyData returns data for specified property id
-//nolint:funlen // data function - can't reduce
-func GetPropertyData(id uint16) *MagicalProperty {
-	//nolint:gomnd // TODO: give these properties some descriptive names
-	lookup := map[uint16]MagicalProperty{
+var (
+	//nolint:gochecknoglobals // Read-only lookup shared by the encoder and decoder.
+	properties = [...]*MagicalProperty{
 		0:  {Bits: []uint{8}, Bias: 32, Name: "+{0} to Strength"},
 		1:  {Bits: []uint{7}, Bias: 32, Name: "+{0} to Energy"},
 		2:  {Bits: []uint{7}, Bias: 32, Name: "+{0} to Dexterity"},
@@ -314,11 +314,25 @@ func GetPropertyData(id uint16) *MagicalProperty {
 		336: {Bits: []uint{8}, Name: "-{0}% To Enemy Poison Resistance"},
 		356: {Bits: []uint{2}, Name: "Quest Item Difficulty +{0} (Invisible)"},
 	}
+)
 
-	m, ok := lookup[id]
-	if !ok {
+func lookupProperty(id uint16) *MagicalProperty {
+	if int(id) >= len(properties) {
 		return nil
 	}
 
-	return &m
+	return properties[id]
+}
+
+// GetPropertyData returns a private copy of the property for id, or nil if unknown.
+func GetPropertyData(id uint16) *MagicalProperty {
+	prop := lookupProperty(id)
+	if prop == nil {
+		return nil
+	}
+
+	result := *prop
+	result.Bits = slices.Clone(prop.Bits)
+
+	return &result
 }

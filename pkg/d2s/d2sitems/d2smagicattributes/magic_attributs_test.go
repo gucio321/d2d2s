@@ -68,3 +68,51 @@ func Test_Encode(t *testing.T) {
 		assert.Equal(t, value, sw.GetBytes(), "Unexpected data encoded")
 	}
 }
+
+func TestPropertyDataIsIndependent(t *testing.T) {
+	prop := GetPropertyData(0)
+	if prop == nil || len(prop.Bits) != 1 {
+		t.Fatal("missing strength property")
+	}
+
+	prop.Name = ""
+	prop.Bits[0] = 0
+
+	got := GetPropertyData(0)
+	assert.Equal(t, "+{0} to Strength", got.Name)
+	assert.Equal(t, []uint{8}, got.Bits)
+	assert.Nil(t, GetPropertyData(4))
+	assert.Nil(t, GetPropertyData(^uint16(0)))
+}
+
+func BenchmarkMagicAttributesRoundTrip(b *testing.B) {
+	for want, input := range testdata() {
+		b.Run(fmt.Sprintf("%d_bytes", len(input)), func(b *testing.B) {
+			var (
+				attrs  MagicAttributes
+				output []byte
+			)
+
+			b.ReportAllocs()
+
+			for b.Loop() {
+				attrs = nil
+
+				if err := attrs.Load(datareader.NewReader(input)); err != nil {
+					b.Fatal(err)
+				}
+
+				sw := datautils.CreateStreamWriter()
+				if err := attrs.Encode(sw); err != nil {
+					b.Fatal(err)
+				}
+
+				sw.Align()
+				output = sw.GetBytes()
+			}
+
+			assert.Equal(b, *want, attrs)
+			assert.Equal(b, input, output)
+		})
+	}
+}

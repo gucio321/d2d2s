@@ -25,20 +25,20 @@ func (m *MagicAttributes) Load(sr *datareader.Reader) error {
 			break
 		}
 
-		prop := GetPropertyData(id)
+		prop := lookupProperty(id)
 		if prop == nil {
 			return errors.New("unexpected magical property")
 		}
 
-		var values []int64
+		values := make([]int64, len(prop.Bits))
 
-		for _, bitLength := range prop.Bits {
+		for i, bitLength := range prop.Bits {
 			val := sr.GetBits32(int(bitLength))
 			if prop.Bias != 0 {
 				val -= uint32(prop.Bias)
 			}
 
-			values = append(values, int64(val))
+			values[i] = int64(val)
 		}
 
 		attr := MagicAttribute{
@@ -58,7 +58,7 @@ func (m *MagicAttributes) Encode(sw *datautils.StreamWriter) (err error) {
 	for _, a := range *m {
 		sw.PushBits16(a.ID, idLen)
 
-		prop := GetPropertyData(a.ID)
+		prop := lookupProperty(a.ID)
 		if prop == nil {
 			return errors.New("unexpected magical property")
 		}
