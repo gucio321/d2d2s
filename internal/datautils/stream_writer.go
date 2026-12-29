@@ -2,7 +2,9 @@ package datautils
 
 import (
 	"bytes"
+	"encoding/binary"
 	"log"
+	"math"
 )
 
 const (
@@ -33,16 +35,14 @@ func (v *StreamWriter) Offset() int {
 	return v.bitOffset
 }
 
-// GetBytes returns the the byte slice of the underlying data
+// GetBytes returns the byte slice of the underlying data
 func (v *StreamWriter) GetBytes() []byte {
 	return v.data.Bytes()
 }
 
-// PushBytes writes a bytes to the stream
+// PushBytes writes bytes to the stream
 func (v *StreamWriter) PushBytes(b ...byte) {
-	for _, i := range b {
-		v.data.WriteByte(i)
-	}
+	v.data.Write(b)
 }
 
 // PushBit pushes single bit into stream
@@ -58,7 +58,7 @@ func (v *StreamWriter) PushBit(b bool) {
 		return
 	}
 
-	v.PushBytes(v.bitCache)
+	v.data.WriteByte(v.bitCache)
 	v.bitCache = 0
 	v.bitOffset = 0
 }
@@ -69,12 +69,7 @@ func (v *StreamWriter) PushBits(b byte, bits int) {
 		log.Print("input bits number must be less (or equal) than 8")
 	}
 
-	val := b
-
-	for i := 0; i < bits; i++ {
-		v.PushBit(val&1 == 1)
-		val >>= 1
-	}
+	v.pushBits(uint64(b), bits)
 }
 
 // PushBits16 pushes bits (with max range 16)
@@ -83,12 +78,7 @@ func (v *StreamWriter) PushBits16(b uint16, bits int) {
 		log.Print("input bits number must be less (or equal) than 16")
 	}
 
-	val := b
-
-	for i := 0; i < bits; i++ {
-		v.PushBit(val&1 == 1)
-		val >>= 1
-	}
+	v.pushBits(uint64(b), bits)
 }
 
 // PushBits32 pushes bits (with max range 32)
@@ -97,12 +87,7 @@ func (v *StreamWriter) PushBits32(b uint32, bits int) {
 		log.Print("input bits number must be less (or equal) than 32")
 	}
 
-	val := b
-
-	for i := 0; i < bits; i++ {
-		v.PushBit(val&1 == 1)
-		val >>= 1
-	}
+	v.pushBits(uint64(b), bits)
 }
 
 // PushBits64 pushes bits (with max range 64)
@@ -111,12 +96,44 @@ func (v *StreamWriter) PushBits64(b uint64, bits int) {
 		log.Print("input bits number must be less (or equal) than 32")
 	}
 
-	val := b
+	v.pushBits(b, bits)
+}
 
-	for i := 0; i < bits; i++ {
-		v.PushBit(val&1 == 1)
-		val >>= 1
+// pushBits writes the low n bits, least significant first.
+func (v *StreamWriter) pushBits(val uint64, n int) {
+	if n <= 0 {
+		return
 	}
+
+	// Discard any bits that must not reach the next field.
+	val &= 1<<n - 1
+
+	// Finish the partial byte before shifting, so a full 64-bit value fits.
+	if v.bitOffset > 0 {
+		v.bitCache |= byte(val&math.MaxUint8) << v.bitOffset
+
+		free := bitsPerByte - v.bitOffset
+		if n < free {
+			v.bitOffset += n
+
+			return
+		}
+
+		v.data.WriteByte(v.bitCache)
+
+		val >>= free
+		n -= free
+	}
+
+	for n >= bitsPerByte {
+		v.data.WriteByte(byte(val & math.MaxUint8))
+
+		val >>= bitsPerByte
+		n -= bitsPerByte
+	}
+
+	v.bitCache = byte(val & math.MaxUint8)
+	v.bitOffset = n
 }
 
 // PushInt16 writes a int16 word to the stream
@@ -125,10 +142,11 @@ func (v *StreamWriter) PushInt16(val int16) {
 }
 
 // PushUint16 writes an uint16 word to the stream
-//nolint
 func (v *StreamWriter) PushUint16(val uint16) {
-	v.data.WriteByte(byte(val))
-	v.data.WriteByte(byte(val >> 8))
+	var b [bytesPerint16]byte
+
+	binary.LittleEndian.PutUint16(b[:], val)
+	v.data.Write(b[:])
 }
 
 // PushInt32 writes a int32 dword to the stream
@@ -137,12 +155,11 @@ func (v *StreamWriter) PushInt32(val int32) {
 }
 
 // PushUint32 writes a uint32 dword to the stream
-//nolint
 func (v *StreamWriter) PushUint32(val uint32) {
-	v.data.WriteByte(byte(val))
-	v.data.WriteByte(byte(val >> 8))
-	v.data.WriteByte(byte(val >> 16))
-	v.data.WriteByte(byte(val >> 24))
+	var b [bytesPerint32]byte
+
+	binary.LittleEndian.PutUint32(b[:], val)
+	v.data.Write(b[:])
 }
 
 // PushInt64 writes a uint64 qword to the stream
@@ -151,21 +168,18 @@ func (v *StreamWriter) PushInt64(val int64) {
 }
 
 // PushUint64 writes a uint64 qword to the stream
-//nolint
 func (v *StreamWriter) PushUint64(val uint64) {
-	v.data.WriteByte(byte(val))
-	v.data.WriteByte(byte(val >> 8))
-	v.data.WriteByte(byte(val >> 16))
-	v.data.WriteByte(byte(val >> 24))
-	v.data.WriteByte(byte(val >> 32))
-	v.data.WriteByte(byte(val >> 40))
-	v.data.WriteByte(byte(val >> 48))
-	v.data.WriteByte(byte(val >> 56))
+	var b [bytesPerint64]byte
+
+	binary.LittleEndian.PutUint64(b[:], val)
+	v.data.Write(b[:])
 }
 
 // Align aligns stream writer to bytes
 func (v *StreamWriter) Align() {
-	if o := v.Offset() % bitsPerByte; o > 0 {
-		v.PushBits(0, bitsPerByte-o)
+	if v.bitOffset > 0 {
+		v.data.WriteByte(v.bitCache)
+		v.bitCache = 0
+		v.bitOffset = 0
 	}
 }

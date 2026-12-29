@@ -1,12 +1,12 @@
 // Package itemdata contains data copied from https://github.com/nokka/d2s , Thanx!
 package itemdata
 
-// HasQuantity returns true if the item has quantity bits
-func (c ItemCode) HasQuantity() bool {
-	// All item types that contain the quantity bits will exist in here,
-	// we'll use this when reading items to make sure we only read quantity bits
-	// when they exist, or we'll ruin the rest of the bit offsets for the item.
-	quantityMap := map[ItemCode]bool{
+var (
+	// Only these items carry quantity bits. Reading them for other items would
+	// shift the bit offsets of the remaining fields.
+	//
+	//nolint:gochecknoglobals // Read-only item data.
+	quantityItems = [...]bool{
 		// Misc
 		TownPortalBook:      true,
 		IdentifyBook:        true,
@@ -54,10 +54,11 @@ func (c ItemCode) HasQuantity() bool {
 		CeremonialJavelin:  true,
 		MatriarchalJavelin: true,
 	}
+)
 
-	_, ok := quantityMap[c]
-
-	return ok
+// HasQuantity returns true if the item has quantity bits
+func (c ItemCode) HasQuantity() bool {
+	return int(c) < len(quantityItems) && quantityItems[c]
 }
 
 // IsTome returns true if the item is a tome

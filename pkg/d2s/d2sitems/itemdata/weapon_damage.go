@@ -19,10 +19,9 @@ func (w *WeaponDamage) Etheral() {
 	w.TwoMax = int((float64(w.TwoMax) * etheralItemsDamageModifier))
 }
 
-// WeaponDamage returns weapon's damage
-//nolint:gomnd,funlen // constant values / data function
-func (c ItemCode) WeaponDamage() *WeaponDamage {
-	lookup := map[ItemCode]WeaponDamage{
+var (
+	//nolint:gochecknoglobals // Read-only base values.
+	weaponDamage = [...]*WeaponDamage{
 		// Axes
 		HandAxe:       {Min: 3, Max: 6},
 		Axe:           {Min: 4, Max: 11},
@@ -350,11 +349,15 @@ func (c ItemCode) WeaponDamage() *WeaponDamage {
 		RunicTalons:      {Min: 24, Max: 44},
 		ScissorsSuwayyah: {Min: 40, Max: 51},
 	}
+)
 
-	d, ok := lookup[c]
-	if !ok {
+// WeaponDamage returns a copy so ethereal bonuses never change the base damage.
+func (c ItemCode) WeaponDamage() *WeaponDamage {
+	if int(c) >= len(weaponDamage) || weaponDamage[c] == nil {
 		return nil
 	}
 
-	return &d
+	damage := *weaponDamage[c]
+
+	return &damage
 }

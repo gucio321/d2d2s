@@ -1,5 +1,7 @@
 package itemdata
 
+import "sync"
+
 //go:generate stringer -linecomment -type MagicalPrefix -output magical_prefix_string.go
 
 // MagicalPrefix represents a magical prefix
@@ -905,19 +907,19 @@ func getMagicalPrefixMap() map[uint16]MagicalPrefix {
 	}
 }
 
+//nolint:gochecknoglobals // Read-only item data.
+var magicalPrefixes = sync.OnceValue(getMagicalPrefixMap)
+
 // GetMagicalPrefix returns magical prefix basing on its id
 func GetMagicalPrefix(id uint16) (result MagicalPrefix, found bool) {
-	lookup := getMagicalPrefixMap()
-	result, found = lookup[id]
+	result, found = magicalPrefixes()[id]
 
 	return result, found
 }
 
 // GetID returns magical prefix id
 func (m MagicalPrefix) GetID() uint16 {
-	lookup := getMagicalPrefixMap()
-
-	for key, value := range lookup {
+	for key, value := range magicalPrefixes() {
 		if value == m {
 			return key
 		}

@@ -1,5 +1,7 @@
 package itemdata
 
+import "sync"
+
 //go:generate stringer -linecomment -type MagicalSuffix -output magical_suffix_string.go
 
 // MagicalSuffix represents a magical suffix
@@ -1068,19 +1070,19 @@ func getSuffixMap() map[uint16]MagicalSuffix {
 	}
 }
 
+//nolint:gochecknoglobals // Read-only item data.
+var magicalSuffixes = sync.OnceValue(getSuffixMap)
+
 // GetMagicalSuffix returns magical suffix basing on its id
 func GetMagicalSuffix(id uint16) (result MagicalSuffix, found bool) {
-	lookup := getSuffixMap()
-	result, found = lookup[id]
+	result, found = magicalSuffixes()[id]
 
 	return result, found
 }
 
 // GetID returns magical suffix ID
 func (m MagicalSuffix) GetID() uint16 {
-	lookup := getSuffixMap()
-
-	for key, value := range lookup {
+	for key, value := range magicalSuffixes() {
 		if value == m {
 			return key
 		}

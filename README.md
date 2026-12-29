@@ -33,6 +33,26 @@ However, it is possible to:
 
 ## Example
 
+To list saved characters, read just the first `d2s.SummarySize` bytes of
+each file. Given an open file `f` at the start of a save, use
+[`io.ReadFull`](https://pkg.go.dev/io#ReadFull) to fill the buffer.
+
+```go
+var buf [d2s.SummarySize]byte
+if _, err := io.ReadFull(f, buf[:]); err != nil {
+        return err
+}
+character, err := d2s.LoadSummary(buf[:])
+if err != nil {
+        return err
+}
+fmt.Println(character.Name, character.Class, character.Level, character.Time)
+```
+
+`LoadSummary` also accepts a full save in memory. It checks the prefix
+length and signature only. A successful read tells you nothing about the
+checksum or the rest of the file. Use `d2s.Load` for editing.
+
 for some reasons, this project isn't able to create a whole new
 file yet, but it is able to load modify and than encode D2S format
 

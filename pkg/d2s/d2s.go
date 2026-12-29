@@ -4,8 +4,9 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"io"
 	"log"
-	"math"
+	"math/bits"
 	"strings"
 	"time"
 
@@ -34,7 +35,6 @@ const (
 	unknown6BytesCount = 32
 	unknown8BytesCount = 144
 	int32Size          = 4
-	byteLen            = 8
 	fileSizePosition   = 8
 	checksumPosition   = 12
 )
@@ -139,6 +139,50 @@ func (d2s *D2S) Load(data []byte) error {
 	}
 
 	return nil
+}
+
+// SummarySize is the number of bytes needed from the start of a save for [LoadSummary].
+const SummarySize = 56
+
+// CharacterSummary contains the character details used to list saved games.
+type CharacterSummary struct {
+	Version     d2senums.Version
+	Name        string
+	Status      d2sstatus.Status
+	Progression d2sprogression.Progression
+	Class       d2senums.CharacterClass
+	Level       byte
+	Time        time.Time
+}
+
+// LoadSummary reads the first [SummarySize] bytes of a save without checking
+// the declared size, checksum or remaining sections. Use [Load] for a full save.
+//
+// The error wraps [io.ErrUnexpectedEOF] for short input or
+// [common.ErrUnexpectedHeader] for an invalid signature.
+func LoadSummary(data []byte) (CharacterSummary, error) {
+	if len(data) < SummarySize {
+		return CharacterSummary{}, fmt.Errorf("loading character summary: %w", io.ErrUnexpectedEOF)
+	}
+
+	sr := datareader.NewReader(data[:SummarySize])
+	save := D2S{Status: d2sstatus.New(), Progression: d2sprogression.New()}
+
+	if err := save.loadHeader(sr); err != nil {
+		return CharacterSummary{}, fmt.Errorf("loading header: %w", err)
+	}
+
+	save.loadCharDetails(sr)
+
+	return CharacterSummary{
+		Version:     save.Version,
+		Name:        save.Name,
+		Status:      *save.Status,
+		Progression: *save.Progression,
+		Class:       save.Class,
+		Level:       save.Level,
+		Time:        save.Time,
+	}, nil
 }
 
 func (d2s *D2S) loadHeader(sr *datareader.Reader) error {
@@ -417,20 +461,10 @@ func (d2s *D2S) encodeCharacterDetails(sw *datautils.StreamWriter) error {
 // CalculateChecksum calculates a checksum and saves in a byte slice
 func CalculateChecksum(data *[]byte) {
 	var sum uint32
-	for i := range *data {
-		// thanks goes to <https://github.com/pairofdocs>
-		// this shift expression was translated from here: https://github.com/pairofdocs/d2s_edit_recalc
-		// origin:
-		// ```python
-		// # from stackoverflow ref
-		// def leftShift(int_in, shift_n, tot_bits):
-		//    # returns an int.  take bin() to get  '0b10101'
-		//    # bin(leftShift(int('10000000000000000000000000000000',2), 1, 32) )  ---> 0000...1
-		//    return ((int_in << shift_n) % (1 << tot_bits)) | (int_in >> (tot_bits - shift_n))
-		// ```
-		sum = ((sum << 1) % math.MaxUint32) | (sum >> (int32Size*byteLen - 1))
-
-		sum += uint32((*data)[i])
+	// The save format rotates the running sum before adding each byte.
+	// See https://github.com/pairofdocs/d2s_edit_recalc.
+	for _, b := range *data {
+		sum = bits.RotateLeft32(sum, 1) + uint32(b)
 	}
 
 	sumBytes := make([]byte, int32Size)
