@@ -112,3 +112,57 @@ func Test_GetStatLen_incorrect_id(t *testing.T) {
 	_, err := StatID(200).GetStatLen(nil)
 	assert.Equal(t, ErrIncorrectStatID, err, "Unexpected behavior")
 }
+
+func BenchmarkStats(b *testing.B) {
+	for stats, data := range testdata() {
+		if stats.Level != 99 {
+			continue
+		}
+
+		b.Run("Load", func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				if err := New().Load(datareader.NewReader(data)); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+
+		b.Run("Encode", func(b *testing.B) {
+			b.ReportAllocs()
+
+			for b.Loop() {
+				if _, err := stats.Encode(); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestUserStatMapRoundTrip(t *testing.T) {
+	const custom StatID = 88
+
+	widths := map[StatID]int{Strength: 10, custom: 48}
+	stats := New().UserStatMap(widths)
+	stats.Strength = 1500
+	stats.UnusedStats = 3
+	stats.CurrentHP = 8.125
+	stats.ExtraStats[custom] = 1 << 40
+
+	// Changes to the caller's map should apply to the next encode.
+	widths[Strength] = 11
+
+	data, err := stats.Encode()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	got := New().UserStatMap(widths)
+	if err := got.Load(datareader.NewReader(data)); err != nil {
+		t.Fatal(err)
+	}
+
+	assert.Equal(t, stats, got)
+}

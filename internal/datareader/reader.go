@@ -1,6 +1,7 @@
 package datareader
 
 import (
+	"encoding/binary"
 	"io"
 	"log"
 )
@@ -11,19 +12,13 @@ var _ io.Reader = &Reader{}
 // Reader represents bit-level data reader
 type Reader struct {
 	data        []byte
-	length      int
 	bitPosition uint64
 	err         error
 }
 
 // NewReader creates new Reader
 func NewReader(data []byte) *Reader {
-	result := &Reader{
-		data:   data,
-		length: len(data),
-	}
-
-	return result
+	return &Reader{data: data}
 }
 
 // Read implements io.Reader interface
@@ -72,7 +67,7 @@ func (r *Reader) Align() {
 
 func (r *Reader) getCurrentByte() byte {
 	pos := r.bitPosition / byteLen
-	if pos >= uint64(r.length) {
+	if pos >= uint64(len(r.data)) {
 		r.err = io.EOF
 		return 0
 	}
@@ -101,17 +96,34 @@ func (r *Reader) GetBit() bool {
 
 func (r *Reader) getBits(count, limit int) (result uint64) {
 	switch {
-	case count == 0:
+	case count <= 0:
 		return 0
 	case count > limit:
 		log.Panicf("datareader.Reader: getBits(%d > %d)", count, limit)
 	}
 
-	for i := 0; i < count; i++ {
-		result |= uint64(r.getBit()) << i
+	// Read one word where possible. Short buffers can still contain
+	// several small fields, e.g. the end of an item's attribute list.
+	pos, offset := r.bitPosition/byteLen, r.GetBitOffset()
+
+	var word uint64
+
+	switch {
+	case pos+bytesPerInt64 <= uint64(len(r.data)) && int(offset)+count <= int64Len:
+		word = binary.LittleEndian.Uint64(r.data[pos:])
+	case pos+bytesPerInt16 <= uint64(len(r.data)) && int(offset)+count <= int16Len:
+		word = uint64(binary.LittleEndian.Uint16(r.data[pos:]))
+	default:
+		for i := 0; i < count; i++ {
+			result |= uint64(r.getBit()) << i
+		}
+
+		return result
 	}
 
-	return result
+	r.SkipBits(uint64(count))
+
+	return (word >> offset) & (uint64(1)<<count - 1)
 }
 
 // GetBits returns `count` bits as uint8
@@ -140,13 +152,27 @@ func (r *Reader) GetByte() byte {
 }
 
 // GetBytes returns slice of `count` bytes
-func (r *Reader) GetBytes(count int) (result []byte) {
-	if count == 0 {
-		return []byte{}
+func (r *Reader) GetBytes(count int) []byte {
+	if count < 0 {
+		return nil
 	}
 
-	for i := 0; i < count; i++ {
-		result = append(result, r.GetByte())
+	start := r.bitPosition / byteLen
+	end := start + uint64(count)
+
+	if r.GetBitOffset() == 0 && end <= uint64(len(r.data)) {
+		data := r.data[start:end]
+		r.SkipBytes(uint64(count))
+
+		result := make([]byte, len(data))
+		copy(result, data)
+
+		return result
+	}
+
+	result := make([]byte, count)
+	for i := range result {
+		result[i] = r.GetByte()
 	}
 
 	return result

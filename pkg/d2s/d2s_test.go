@@ -79,8 +79,7 @@ func Test_LoadEncode(t *testing.T) {
 				tt.Fatal(err)
 			}
 
-			test.base.Load(data)
-			if err != nil {
+			if err := test.base.Load(data); err != nil {
 				tt.Fatal(err)
 			}
 
@@ -99,4 +98,30 @@ func Test_New(t *testing.T) {
 	if _, err := x.Encode(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func BenchmarkCharacterSaveRoundTrip(b *testing.B) {
+	input, err := testdata.Testdata.ReadFile("newGameChar.d2s")
+	if err != nil {
+		b.Fatal(err)
+	}
+
+	var output []byte
+
+	b.ReportAllocs()
+	b.SetBytes(int64(len(input)))
+
+	for b.Loop() {
+		save, err := Load(input)
+		if err != nil {
+			b.Fatal(err)
+		}
+
+		output, err = save.Encode()
+		if err != nil {
+			b.Fatal(err)
+		}
+	}
+
+	assert.Equal(b, input, output)
 }

@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
+	"math/bits"
 	"strings"
 	"time"
 
@@ -34,7 +34,6 @@ const (
 	unknown6BytesCount = 32
 	unknown8BytesCount = 144
 	int32Size          = 4
-	byteLen            = 8
 	fileSizePosition   = 8
 	checksumPosition   = 12
 )
@@ -417,20 +416,10 @@ func (d2s *D2S) encodeCharacterDetails(sw *datautils.StreamWriter) error {
 // CalculateChecksum calculates a checksum and saves in a byte slice
 func CalculateChecksum(data *[]byte) {
 	var sum uint32
-	for i := range *data {
-		// thanks goes to <https://github.com/pairofdocs>
-		// this shift expression was translated from here: https://github.com/pairofdocs/d2s_edit_recalc
-		// origin:
-		// ```python
-		// # from stackoverflow ref
-		// def leftShift(int_in, shift_n, tot_bits):
-		//    # returns an int.  take bin() to get  '0b10101'
-		//    # bin(leftShift(int('10000000000000000000000000000000',2), 1, 32) )  ---> 0000...1
-		//    return ((int_in << shift_n) % (1 << tot_bits)) | (int_in >> (tot_bits - shift_n))
-		// ```
-		sum = ((sum << 1) % math.MaxUint32) | (sum >> (int32Size*byteLen - 1))
-
-		sum += uint32((*data)[i])
+	// The save format rotates the running sum before adding each byte.
+	// See https://github.com/pairofdocs/d2s_edit_recalc.
+	for _, b := range *data {
+		sum = bits.RotateLeft32(sum, 1) + uint32(b)
 	}
 
 	sumBytes := make([]byte, int32Size)

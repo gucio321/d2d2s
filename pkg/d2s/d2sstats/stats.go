@@ -91,8 +91,13 @@ func (s *Stats) Load(sr *datareader.Reader) error {
 		// The attribute value.
 		attr := sr.GetBits64(length)
 
-		// this map connects StatID with appropriate value from stats structure
-		statMap := map[StatID]interface{}{
+		if id > StashedGold {
+			// GetStatLen has already validated this custom ID.
+			s.ExtraStats[id] = attr
+			continue
+		}
+
+		fields := [...]any{
 			Strength:       &s.Strength,
 			Energy:         &s.Energy,
 			Dexterity:      &s.Dexterity,
@@ -111,19 +116,11 @@ func (s *Stats) Load(sr *datareader.Reader) error {
 			StashedGold:    &s.StashedGold,
 		}
 
-		// if id is HP/mana/stamina, make it float, by default uint32
-		switch id {
-		case CurrentHP, MaxHP, CurrentMana, MaxMana, CurrentStamina, MaxStamina:
-			value := statMap[id].(*float64)
+		switch value := fields[id].(type) {
+		case *float64:
 			*value = float64(attr) / statsModifier
-		case Strength, Energy, Dexterity, Vitality, UnusedStats,
-			UnusedSkills, Level, Experience, Gold, StashedGold:
-			value := statMap[id].(*uint64)
+		case *uint64:
 			*value = attr
-		default: // check extra stats map
-			if _, exists := s.userStatIDMap[id]; exists {
-				s.ExtraStats[id] = attr
-			}
 		}
 	}
 
@@ -137,7 +134,7 @@ func (s *Stats) Encode() ([]byte, error) {
 	sw := datautils.CreateStreamWriter()
 	sw.PushBytes([]byte(statsHeaderID)...)
 
-	statMap := map[StatID]uint64{
+	values := [...]uint64{
 		Strength:       s.Strength,
 		Energy:         s.Energy,
 		Dexterity:      s.Dexterity,
@@ -157,12 +154,8 @@ func (s *Stats) Encode() ([]byte, error) {
 	}
 
 	for i := Strength; i <= StashedGold; i++ {
-		// if unused stats or skill points are 0 - than don't push dhem
-		switch i {
-		case UnusedStats, UnusedSkills:
-			if statMap[i] == 0 {
-				continue
-			}
+		if values[i] == 0 {
+			continue
 		}
 
 		l, err := i.GetStatLen(s.userStatIDMap)
@@ -170,12 +163,8 @@ func (s *Stats) Encode() ([]byte, error) {
 			return nil, err
 		}
 
-		if statMap[i] == 0 {
-			continue
-		}
-
 		sw.PushBits16(uint16(i), statIDLen)
-		sw.PushBits64(statMap[i], l)
+		sw.PushBits64(values[i], l)
 	}
 
 	if s.ExtraStats != nil {
@@ -224,8 +213,11 @@ const (
 
 // GetStatLen returns length of stat id data
 func (i StatID) GetStatLen(extra map[StatID]int) (int, error) {
-	//nolint:gomnd // data function
-	attributeBitMap := map[StatID]int{
+	if length, ok := extra[i]; ok {
+		return length, nil
+	}
+
+	lengths := [...]uint8{
 		Strength:       10,
 		Energy:         10,
 		Dexterity:      10,
@@ -244,11 +236,9 @@ func (i StatID) GetStatLen(extra map[StatID]int) (int, error) {
 		StashedGold:    25,
 	}
 
-	if s, ok := extra[i]; ok {
-		return s, nil
-	} else if s, ok := attributeBitMap[i]; ok {
-		return s, nil
+	if i > StashedGold {
+		return 0, ErrIncorrectStatID
 	}
 
-	return 0, ErrIncorrectStatID
+	return int(lengths[i]), nil
 }

@@ -1,6 +1,7 @@
 package d2squests
 
 import (
+	"encoding/binary"
 	"fmt"
 
 	"github.com/gucio321/d2d2s/internal/datareader"
@@ -30,40 +31,38 @@ type Quests map[d2senums.DifficultyType]*[d2senums.NumActs]*QuestsSet
 
 // New creates a new quests structure
 func New() *Quests {
-	result := &Quests{}
-	*result = make(Quests)
+	result := make(Quests)
 
 	for i := d2senums.DifficultyNormal; i <= d2senums.DifficultyHell; i++ {
-		(*result)[i] = &[d2senums.NumActs]*QuestsSet{}
+		var (
+			acts [d2senums.NumActs]*QuestsSet
+			sets [d2senums.NumActs]QuestsSet
+		)
 
-		for act := 1; act <= d2senums.NumActs; act++ {
-			var l int
-			if act == act4 {
-				l = act4QuestsCount
-			} else {
-				l = defaultQuestsCount
-			}
+		for j := range sets {
+			set := &sets[j]
+			set.Act = j + 1
+			acts[j] = set
 
-			(*result)[i][act-1] = &QuestsSet{
-				Act:    act,
-				Quests: make([]*Quest, l),
-			}
+			count := defaultQuestsCount
 
-			for qst := range (*result)[i][act-1].Quests {
-				(*result)[i][act-1].Quests[qst] = &Quest{}
-			}
-
-			switch act {
+			switch set.Act {
 			case act4:
-				(*result)[i][act-1].unknown1 = make([]byte, act4UnknownBytesCount)
+				count = act4QuestsCount
+				set.unknown1 = make([]byte, act4UnknownBytesCount)
 			case act5:
-				(*result)[i][act-1].unknown1 = make([]byte, act5Unknown1BytesCount)
-				(*result)[i][act-1].unknown2 = make([]byte, act5Unknown2BytesCount)
+				set.unknown1 = make([]byte, act5Unknown1BytesCount)
+				set.unknown2 = make([]byte, act5Unknown2BytesCount)
 			}
+
+			set.Quests = make([]*Quest, count)
+			set.resetQuests()
 		}
+
+		result[i] = &acts
 	}
 
-	return result
+	return &result
 }
 
 func unknownQuestsHeaderBytes() [questHeaderUnknownBytesCount]byte {
@@ -72,19 +71,15 @@ func unknownQuestsHeaderBytes() [questHeaderUnknownBytesCount]byte {
 
 // Unmarshal unmarshals quests status data
 func (q *Quests) Unmarshal(data *[NumQuestsBytes]byte) error {
-	sr := datareader.NewReader((*data)[:])
-
-	questHeaderID := sr.GetBytes(questHeaderIDLen)
-
-	if string(questHeaderID) != expectedQuestHeaderID {
+	if string(data[:questHeaderIDLen]) != expectedQuestHeaderID {
 		return fmt.Errorf("quest header: %w", common.ErrUnexpectedHeader)
 	}
 
-	_ = sr.GetBytes(questHeaderUnknownBytesCount)
+	sr := datareader.NewReader(data[questHeaderIDLen+questHeaderUnknownBytesCount:])
 
 	for i := d2senums.DifficultyNormal; i <= d2senums.DifficultyHell; i++ {
-		for act := 1; act <= d2senums.NumActs; act++ {
-			err := (*q)[i][act-1].Unmarshal(sr, act)
+		for j, set := range (*q)[i] {
+			err := set.Unmarshal(sr, j+1)
 			if err != nil {
 				return err
 			}
@@ -126,42 +121,38 @@ type QuestsSet struct {
 	unknown2   []byte
 }
 
+// Allocate all quests in an act together. Keep the pointer slice in place
+// and leave any Quest previously returned to the caller untouched.
+func (q *QuestsSet) resetQuests() {
+	quests := make([]Quest, len(q.Quests))
+	for i := range quests {
+		q.Quests[i] = &quests[i]
+	}
+}
+
 // Unmarshal unmarshals quests set
 func (q *QuestsSet) Unmarshal(sr *datareader.Reader, act int) (err error) {
 	q.Act = act
+	q.Introduced = sr.GetUint16() == 1
 
-	loadQuests := func(sr *datareader.Reader) {
-		for qst := range q.Quests {
-			q.Quests[qst] = &Quest{}
-			data := sr.GetBytes(2) //nolint:gomnd // quest bytes. TODO: https://github.com/gucio321/d2d2s/issues/11
-			copy(q.Quests[qst].Data[:], data[:2])
-			q.Quests[qst].Load()
-		}
+	if act == act5 {
+		q.unknown1 = sr.GetBytes(act5Unknown1BytesCount)
 	}
+
+	q.resetQuests()
+
+	for _, quest := range q.Quests {
+		quest.Data = [2]byte{sr.GetByte(), sr.GetByte()}
+		quest.Load()
+	}
+
+	q.ActEnd = sr.GetUint16() == 1
 
 	switch act {
 	case act4:
-		q.Introduced = sr.GetUint16() == 1
-
-		loadQuests(sr)
-
-		q.ActEnd = sr.GetUint16() == 1
 		q.unknown1 = sr.GetBytes(act4UnknownBytesCount)
 	case act5:
-		q.Introduced = sr.GetUint16() == 1
-		q.unknown1 = sr.GetBytes(act5Unknown1BytesCount)
-
-		loadQuests(sr)
-
-		q.ActEnd = sr.GetUint16() == 1
-
 		q.unknown2 = sr.GetBytes(act5Unknown2BytesCount)
-	default:
-		q.Introduced = sr.GetUint16() == 1
-
-		loadQuests(sr)
-
-		q.ActEnd = sr.GetUint16() == 1
 	}
 
 	return nil
@@ -249,16 +240,22 @@ type Quest struct {
 
 // Load loads quest into Quest structure
 func (q *Quest) Load() {
-	bm := datareader.NewReader(q.Data[:])
+	flags := binary.LittleEndian.Uint16(q.Data[:])
+	next := func() bool {
+		bit := flags & 1
+		flags >>= 1
 
-	q.Completed = bm.GetBit()
-	q.Done = bm.GetBit()
-	q.Started = bm.GetBit()
-
-	for i := 0; i < 9; i++ {
-		q.Body[i] = bm.GetBit()
+		return bit != 0
 	}
 
-	q.Closed = bm.GetBit()
-	q.JustCompleted = bm.GetBit()
+	q.Completed = next()
+	q.Done = next()
+	q.Started = next()
+
+	for i := range q.Body {
+		q.Body[i] = next()
+	}
+
+	q.Closed = next()
+	q.JustCompleted = next()
 }
